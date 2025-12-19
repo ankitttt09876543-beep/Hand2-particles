@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Hand Finger Particle Control</title>
+
+<style>
+body {
+  margin: 0;
+  overflow: hidden;
+  background: black;
+}
+#status {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  color: white;
+  font-family: Arial;
+  background: rgba(0,0,0,0.6);
+  padding: 10px;
+  border-radius: 6px;
+  z-index: 10;
+}
+video {
+  position: absolute;
+  bottom: 10px;
+  right: 10px;
+  width: 200px;
+  transform: scaleX(-1);
+  border-radius: 10px;
+  border: 2px solid #444;
+}
+</style>
+</head>
+
+<body>
+
+<div id="status">Loading...</div>
+<video id="video" autoplay playsinline></video>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from "three";
+
+/* ---------------- THREE SETUP ---------------- */
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 100);
+camera.position.z = 6;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+
+/* ---------------- PARTICLES ---------------- */
+const COUNT = 3000;
+const geometry = new THREE.BufferGeometry();
+const positions = new Float32Array(COUNT * 3);
+
+for (let i = 0; i < COUNT; i++) {
+  positions[i*3] = (Math.random() - 0.5) * 4;
+  positions[i*3+1] = (Math.random() - 0.5) * 4;
+  positions[i*3+2] = (Math.random() - 0.5) * 4;
+}
+
+geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+
+const material = new THREE.PointsMaterial({
+  color: 0x00ffff,
+  size: 0.05
+});
+
+const particles = new THREE.Points(geometry, material);
+scene.add(particles);
+
+/* ---------------- HAND TRACKING ---------------- */
+const video = document.getElementById("video");
+const status = document.getElementById("status");
+
+let handX = 0;
+let handY = 0;
+
+async function setupHandTracking() {
+  const { HandLandmarker, FilesetResolver } =
+    await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.0");
+
+  const vision = await FilesetResolver.forVisionTasks(
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.0/wasm"
+  );
+
+  const handLandmarker = await HandLandmarker.createFromOptions(vision, {
+    baseOptions: {
+      modelAssetPath:
+        "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
+    },
+    runningMode: "VIDEO",
+    numHands: 1
+  });
+
+  const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+  video.srcObject = stream;
+
+  status.innerText = "Show your hand ✋";
+
+  async function detect() {
+    if (video.readyState < 2) {
+      requestAnimationFrame(detect);
+      return;
+    }
+
+    const result = await handLandmarker.detectForVideo(video, performance.now());
+
+    if (result.landmarks && result.landmarks.length > 0) {
+      const indexTip = result.landmarks[0][8];
+
+      // Convert camera coords to 3D world
+      handX = (indexTip.x - 0.5) * 8;
+      handY = (0.5 - indexTip.y) * 6;
+
+      status.innerText = "Hand detected ✔";
+    }
+
+    requestAnimationFrame(detect);
+  }
+
+  detect();
+}
+
+setupHandTracking();
+
+/* ---------------- ANIMATION ---------------- */
+function animate() {
+  requestAnimationFrame(animate);
+
+  particles.position.x = THREE.MathUtils.lerp(
+    particles.position.x,
+    handX,
+    0.2
+  );
+
+  particles.position.y = THREE.MathUtils.lerp(
+    particles.position.y,
+    handY,
+    0.2
+  );
+
+  particles.rotation.y += 0.002;
+
+  renderer.render(scene, camera);
+}
+
+animate();
+
+/* ---------------- RESIZE ---------------- */
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
